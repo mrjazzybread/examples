@@ -25,7 +25,7 @@ Implicit Types ℓ : location.
 
 Ltac iPack :=
   repeat (try iSplit; (try iExists _)); try iPureIntro.
-
+Module Proofs : hashtbl_mli.Obligations.
 Section spec.
 
 Context `{zoo_G : !ZooG Σ}.
@@ -71,12 +71,30 @@ Lemma array٠get𑁒spec t (i : Z) dq vs v :
 Proof.
 Admitted.
 
+Lemma array٠make_spec sz v :
+  {{{ ⌜0 ≤ sz⌝%Z }}}
+    array٠make #sz v
+  {{{ t, RET t; array_model t (DfracOwn 1) (replicate sz v) }}}.
+Proof.
+Admitted.
+
+Section spec'.
 Context {K V : Type}.
+Context `{IhK: Inhabited K, IhV: Inhabited V}.
 Variable K' : val -> K -> iProp.
 Variable V' : val -> V -> iProp.
 
-Notation hmap := (fin_map K (list V)) (only parsing).
+Notation hmap := (gospelstdlib٠fin_map K (list V)) (only parsing).
 Notation bucket := (list (K * V)).
+
+Parameter hash : K -> Z.
+
+Axiom hash_nonneg : ∀ k, hash k >= 0.
+
+Notation indexZ k len := (hash k mod len)%Z.
+
+Notation filter_key k l :=
+  (base.filter (fun (x: K * V) => let (k', _) := x in k' = k) l).
 
 Fixpoint Bucket (_b : val) (b : bucket) : iProp :=
   match b with
@@ -96,6 +114,38 @@ Fixpoint Tbl vs l : iProp :=
     ⌜ vs = _b :: xs ⌝ ∗ Bucket _b b ∗ Tbl xs t
 end.
 
+(* Relates a list of buckets to a finite map of keys to lists of
+   values, where [n] is the length of the [tbl].  For every key [k],
+   [m !!! k] returns the list of values mapped to [k] in [tbl].
+   If [k] is not in [tbl], [m !!! k] returns the empty list. *)
+Definition valid_buckets (n : Z) (tbl : list bucket) (m : hmap) : Prop :=
+  forall i b k,
+    indexZ k n = i ->
+    b = filter_key k (tbl !!! i) ->
+    m !!! k = map snd b.
+
+
+(* If a key [k] is in a bucket of index [i], then [i] must correspond
+   to the hash of [k]. *)
+Definition no_garbage (n : Z) (tbl : list bucket) : Prop :=
+  forall i k v,
+    listz.valid i tbl ->
+    (k, v) ∈ (tbl !!! i) ->
+    indexZ k n = i.
+
+Definition HashtblArray (h : val) (m : hmap) : iProp :=
+  ∃ (v : list val) tbl n, array_model h (DfracOwn 1) v ∗
+           Tbl v tbl ∗
+           ⌜ n = len tbl ⌝ ∗ ⌜0 < n⌝%Z ∗
+           ⌜ no_garbage n tbl ⌝ ∗ ⌜ valid_buckets n tbl m ⌝.
+
+Notation cardinality := (hashtbl٠cardinality (K:=K) (V:=V)).
+
+Definition Hashtbl (h : val) (m : hmap) : iProp :=
+  ∃ ℓ arr (c : Z),
+    ⌜ h = #ℓ ⌝ ∗ ℓ.[buckets] ↦ arr ∗ HashtblArray arr m
+                     ∗ ℓ.[size] ↦ #c ∗ ⌜ c = cardinality m ⌝.
+
 Fixpoint remove_assoc (k : K) (l : bucket) :=
   match l with
   |[] => []
@@ -105,15 +155,6 @@ Fixpoint remove_assoc (k : K) (l : bucket) :=
      else
        (k', v) :: remove_assoc k t
   end.
-
-Parameter hash : K -> Z.
-
-Axiom hash_nonneg : ∀ k, hash k >= 0.
-
-Notation indexZ k len := (hash k mod len)%Z.
-
-Notation filter_key k l :=
-  (base.filter (fun (x: K * V) => let (k', _) := x in k' = k) l).
 
 (* Lemmas for filtering association lists *)
 
@@ -245,30 +286,6 @@ Qed.
 Hint Resolve
   indexZ_range : zarith.
 
-(* Relates a list of buckets to a finite map of keys to lists of
-   values, where [n] is the length of the [tbl].  For every key [k],
-   [m !!! k] returns the list of values mapped to [k] in [tbl].
-   If [k] is not in [tbl], [m !!! k] returns the empty list. *)
-Definition valid_buckets (n : Z) (tbl : list bucket) (m : hmap) : Prop :=
-  forall i b k,
-    indexZ k n = i ->
-    b = filter_key k (tbl !!! i) ->
-    m !!! k = map snd b.
-
-(* If a key [k] is in a bucket of index [i], then [i] must correspond
-   to the hash of [k]. *)
-Definition no_garbage (n : Z) (tbl : list bucket) : Prop :=
-  forall i k v,
-    listz.valid i tbl ->
-    (k, v) ∈ (tbl !!! i) ->
-    indexZ k n = i.
-
-Definition HashtblArray (h : val) (m : hmap) : iProp :=
-  ∃ (v : list val) tbl n, array_model h (DfracOwn 1) v ∗
-           Tbl v tbl ∗
-           ⌜ n = len tbl ⌝ ∗ ⌜0 < n⌝%Z ∗
-           ⌜ no_garbage n tbl ⌝ ∗ ⌜ valid_buckets n tbl m ⌝.
-
 Locate zoo.common.list.
 
 Lemma lookup_total_empty_list (m : hmap) k :
@@ -305,7 +322,7 @@ Hint Rewrite
   lookup_total_empty_list
   using done : cmap.
 
-Import Stdlib.Dummy_map.
+Import gospelstdlib_proof.Dummy_map.
 Hint Rewrite
   (fin_maps.lookup_total_insert_ne (M:=fmap K) (A:=list V))
   (fin_maps.lookup_total_insert_eq (M:=fmap K) (A:=list V))
@@ -344,12 +361,6 @@ Definition rm (m : hmap) k :=
 
 Definition rm_add (m : hmap) k v :=
   _add (rm m k) k v.
-
-Context `{IhK: Inhabited K, IhV: Inhabited V}.
-
-Definition cardinality (m : fin_map K (sequence V)) :=
-  iris.base.Fin_maps.fold (fun (k : K) =>
-        fun (s : sequence V) => fun (acc : integer) => acc + (Sequence.length s)) 0 m.
 
 Lemma cardinality_empty :
  cardinality ∅ = 0.
@@ -426,10 +437,12 @@ Lemma cardinality_delete :
     cardinality m = n ->
     cardinality (delete k m) = (n - len (m !!! k))%Z.
 Proof.
+  simpl.
   intros m n k H1.
   remember (m !! k) as l eqn:E.
   destruct l as [l|].
   + erewrite cardinality_delete_present_alt; eauto.
+    simpl in *.
     rewrite <- E. f_equal. symmetry.
     by apply lookup_total_correct.
   + hmap. length. by rewrite delete_id.
@@ -554,10 +567,6 @@ Proof.
        specialize HLookup with k'.
        by hmap in HLookup. }
 Qed.
-Definition Hashtbl (h : val) (m : hmap) : iProp :=
-  ∃ ℓ arr (c : Z),
-    ⌜ h = #ℓ ⌝ ∗ ℓ.[buckets] ↦ arr ∗ HashtblArray arr m
-                     ∗ ℓ.[size] ↦ #c ∗ ⌜ c = cardinality m ⌝.
 
 Lemma no_garbage_insert :
   forall n k v i tbl b,
@@ -783,6 +792,24 @@ Proof.
   - apply valid_buckets_insert; auto with lia.
     subst. by rewrite H3.
 Qed.
+
+(* Maybe have a boolean flag to factorize these two. *)
+Definition NON_DESTRUCTIVE_ITER {A A'}
+  (permitted : list A -> Prop)
+  (complete : list A -> Prop)
+  (E : A' -> A -> iProp)
+  (S : iProp)
+  (body : expr)
+  (loop : A' -> expr)
+  :=
+  ∀ inv,
+    (∀ (_x : A') (x : A) (h1 : list A) (h2 : list A),
+       {{{ E _x x ∗ inv h1 ∗ ⌜ h2 = h1 ++ {[x]} ⌝ ∗ ⌜ permitted h2 ⌝ }}}
+       loop _x
+       {{{ RET (); E _x x ∗ inv h2 }}}) -∗
+  {{{ inv [] ∗ ⌜ permitted [] ⌝ ∗ S }}}
+    body
+  {{{ RET (); ∃ h, inv h ∗ ⌜ complete h ⌝ ∗ S }}}.
 
 Definition ITER {A A'}
   (permitted : list A -> Prop)
@@ -1188,13 +1215,6 @@ Proof.
   auto with f_equal.
 Qed.
 
-Lemma array٠make_spec sz v :
-  {{{ ⌜0 ≤ sz⌝%Z }}}
-    array٠make #sz v
-  {{{ t, RET t; array_model t (DfracOwn 1) (replicate sz v) }}}.
-Proof.
-Admitted.
-
 Lemma replicate_model (n : Z) :
   True -∗
           Tbl (replicate n (§Nil)%V) (replicate n []).
@@ -1250,29 +1270,60 @@ Proof.
     do 2 iStep. iFrame. by erewrite cardinality_extensionality.
 Qed.
 
+Parameter eq : K -> K -> Prop.
+Axiom hashtbl٠eq_spec : ∀ _k1 k1 _k2 k2,
+  {{{ K' _k1 k1 ∗ K' _k2 k2 }}}
+    hashtbl٠eq _k1 _k2
+  {{{ b, RET #b; K' _k1 k1 ∗
+                 K' _k2 k2 ∗
+                 ⌜ b = true ↔ eq k1 k2 ⌝ }}}.
 
-
-End spec.
-
-Module Proofs (Heap : H) : hashtbl_mli.Obligations Heap.
-
-Module Declarations := Declarations Heap.
-
-Import Declarations.
-Import Heap.
-
-Global Declare Instance BAD A : Inhabited (A : Type).
-
-Global Instance _T_inst : _T_sig :=
-  { T := λ _ _ v K' V' m, Hashtbl K' V' v m }.
-
-Global Instance _create''_inst : _create''_sig :=
-  { create'' := hashtbl٠create }.
-
-#[refine] Global Instance _create''_spec_inst : _create''_spec_sig := { }.
+Lemma hashtbl٠find_bucket_spec _b b _k k :
+  Primitives.prepr V' -∗
+  {{{ Bucket _b b ∗ K' _k k }}}
+    hashtbl٠find_bucket _b _k
+  {{{ _v, RET _v; ∃ v, Bucket _b b ∗ V' _v v }}}.
 Proof.
-  simpl.
-  iIntros "%%%% %n'' %n %V' %K' %ϕ (-> & %) Hϕ".
+  iIntros "#PK". iModIntro.
+  iIntros "%ϕ [H K] Hϕ".
+  iInduction b as [|[k' v'] t Ih]
+                    forall (_b); wp_rec.
+  - simpl. iDestruct "H" as "->".
+    wp_pures. wp_apply diverge.diverge𑁒spec.
+  - simpl.
+    iDestruct "H" as
+      "(% & % & % & % & -> & ? & ? & ? & ? & K'' & V' & ?)".
+  iSteps. iModIntro.
+  wp_apply (hashtbl٠eq_spec with "[K'' K]").
+  { iFrame "K K''". }
+  iIntros "% (? & ? & %)".
+  destruct b.
+    + iAssert (□ V' _v v')%I with "[//]" as "#V''".
+      iSteps.
+    + wp_pures. wp_load.
+      iApply ("Ih" with "[$] [$]").
+      iSteps.
+Qed.
+
+Lemma seq_get_lookup (m : hmap) k:
+  hashtbl٠__seq_get m k = m !!! k.
+Proof.
+  unfold hashtbl٠__seq_get. simpl in *.
+  case_decide; auto.
+  rewrite lookup_total_alt. by rewrite H.
+Qed.
+End spec'.
+
+Global Instance hashtbl٠T٠٠inst : hashtbl٠T٠٠sig :=
+  { hashtbl٠T := λ _ _ _ _ v K' V' m, Hashtbl K' V' v m }.
+
+Global Instance hashtbl٠_create٠٠inst : hashtbl٠_create٠٠sig :=
+  { hashtbl٠_create := hashtbl٠create }.
+
+#[refine] Global Instance hashtbl٠_create_spec٠٠inst : hashtbl٠_create_spec٠٠sig := { }.
+Proof.
+  simpl. intros.
+  iIntros "(-> & %) Hϕ".
   wp_rec. wp_apply+ array٠make_spec; eauto.
   { iPureIntro. lia. }
   iIntros "%t A".
@@ -1292,23 +1343,20 @@ Proof.
   - symmetry. by apply cardinality_empty.
 Qed.
 
-Global Instance _population''_inst : _population''_sig :=
-  { population'' := hashtbl٠population }.
-
+Global Instance hashtbl٠_population٠٠inst : hashtbl٠_population٠٠sig :=
+  { hashtbl٠_population := hashtbl٠population }.
 Ltac destructHashtblArray H :=
   iDestruct H as "(%vs & %tbl & % & Harray & (Htbl & % & % & % & %))".
-
 Ltac destructHashtbl H :=
   set (x := ("(%lh & %arr & %card & %H1 & H2 & " ++ H ++ " & H3 & %)")%string);
   iDestruct H as x;
   destructHashtblArray H.
-
-#[refine] Global Instance _population''_spec_inst : _population''_spec_sig := { }.
+#[refine] Global Instance hashtbl٠_population_spec٠٠inst : hashtbl٠_population_spec٠٠sig := { }.
 Proof.
-  simpl.
-  iIntros "%% %Ihk %Ihv %%%%% S Hϕ".
+  simpl. intros V K IhV IhK **.
+  iIntros "S Hϕ".
   destructHashtbl "S".
-  wp_rec. subst h''. wp_load. iModIntro.
+  wp_rec. subst _h. wp_load. iModIntro.
   iSpecialize ("Hϕ" $! #card). iApply "Hϕ".
   iFrame. iPack. 5: eauto. all: eauto.
   by subst.
@@ -1320,15 +1368,17 @@ Lemma hashtbl٠inc_pop_spec K V `{Ik:Inhabited K} `{Iv:Inhabited V}
   h ℓ (arr : val) m (card : Z) :
   {{{ ⌜ h = #ℓ ⌝ ∗ ℓ.[size] ↦ #card ∗ ℓ.[buckets] ↦ arr ∗
         HashtblArray K' V' arr m ∗
-        ⌜ card = cardinality m - 1 ⌝ }}}
+        ⌜ card = hashtbl٠cardinality m - 1 ⌝ }}}
     hashtbl٠inc_pop h
    {{{ RET (); Hashtbl K' V' h m }}}.
 Proof.
   iIntros "%ϕ (% & pop & buck & S & %) ?".
   wp_rec. subst h. wp_load. wp_store.
-  wp_apply+ ((population''_spec) with "[$S $pop $buck]")
+  wp_apply+ ((hashtbl٠_population_spec) with "[$S $pop $buck]")
     as "%c (S & %)".
-  { iSplit; auto. iPureIntro. unfold cardinality, hashtbl_proof.cardinality in *. simpl in *. lia. }
+  { iSplit; auto. iPureIntro.
+    unfold hashtbl٠cardinality in *.
+    simpl in *. lia. }
   Unshelve. 2, 3: eauto.
   subst card. clear arr.
   destructHashtbl "S".
@@ -1339,13 +1389,14 @@ Proof.
   wp_apply (resize_spec with "[H2 H3 $Harray $Htbl]"); iSteps.
 Qed.
 
-Global Instance _add''_inst : _add''_sig :=
-  { add'' := hashtbl٠add }.
+Global Instance hashtbl٠_add٠٠inst : hashtbl٠_add٠٠sig :=
+  { hashtbl٠_add := hashtbl٠add }.
 
-#[refine] Global Instance _add''_spec_inst : _add''_spec_sig := { }.
+#[refine] Global Instance hashtbl٠_add_spec٠٠inst :
+  hashtbl٠_add_spec٠٠sig := { }.
 Proof.
   simpl.
-  iIntros "% % % % % % % % % % % % %ϕ (S & K & V) Hϕ".
+  intros. iIntros "(S & K & V) Hϕ".
   iDestruct "S" as
     "(% & % & % & -> & Harr & S & Hsize & %)".
   wp_rec. wp_pures. wp_load.
@@ -1353,22 +1404,43 @@ Proof.
   iIntros "S". wp_pures.
   wp_apply+ ((hashtbl٠inc_pop_spec) with "[$Harr $Hsize S]").
   { iSteps. pose (cardinality_add K' V') as Hc.
-    unfold cardinality, hashtbl_proof.cardinality in *.
+    unfold hashtbl٠cardinality in *.
     simpl in *. iPureIntro. rewrite (Hc h c); lia.
      }
   iIntros. iApply "Hϕ".
   iFrame. unfold Primitives.Val.
-  iExists _, _. done.
+  iExists _, _.
+  by rewrite seq_get_lookup.
 Qed.
 
-Global Instance _find''_inst : _find''_sig :=
-  { find'' := () }.
+Global Instance hashtbl٠_find٠٠inst : hashtbl٠_find٠٠sig :=
+  { hashtbl٠_find := hashtbl٠find }.
 
-#[refine] Global Instance _find''_spec_inst : _find''_spec_sig := { }.
+#[refine] Global Instance hashtbl٠_find_spec٠٠inst : hashtbl٠_find_spec٠٠sig := { }.
 Proof.
-Admitted.
+  simpl. intros ?? IhK IhV.
+  iIntros. iModIntro.
+  iIntros "%ϕ [H K] Hϕ".
+  destructHashtbl "H".
+  wp_rec. subst _h. wp_load.
+  wp_pures.
+  wp_apply (array٠size𑁒spec with "[$Harray]") as "Harray".
+  iPoseProof (Tbl_len with "Htbl") as "[Htbl %Hlen]".
+  wp_apply+ (hashtbl٠index_spec K' V' with "[$K]").
+  { iPureIntro. lia. }
+  iIntros "% [K%]".
+  wp_apply+ (array٠get𑁒spec with "[Harray]") as "[% Harray]".
+  { iFrame. iPureIntro. intros.
+    by rewrite list_lookup_alt. }
+  wp_pures.
+  iDestruct (Tbl_peek with "[$] [//] [//]") as "[? ?]".
+  iAssert (□ K' _k k)%I with "[//]" as "?".
+  wp_apply (hashtbl٠find_bucket_spec K' V' (vs !!! r) (tbl !!! r) with "[//] [$]").
+  iSteps; rewrite Hlen; by subst.
+Qed.
 
-Global Instance _iter_rev''_inst : _iter_rev''_sig :=
-  { iter_rev'' := hashtbl٠iter_rev }.
+Global Instance hashtbl٠_iter_rev٠٠inst : hashtbl٠_iter_rev٠٠sig :=
+  { hashtbl٠_iter_rev := hashtbl٠iter_rev }.
 
+End spec.
 End Proofs.

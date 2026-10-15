@@ -1,3 +1,4 @@
+(*@ open Sequence *)
 (*@ open Fin_maps *)
 
 type ('k, 'v) t
@@ -9,12 +10,12 @@ val create : int -> ('k, 'v) t
     ensures h = ∅ *)
 
 (*@ function ([_]) (m : ('k, 'v sequence) fin_map) (k : 'k) : 'v sequence =
-      if lookup m k = None then Sequence.empty else m[k] *)
+      if lookup m k = None then [] else m[k] *)
 
 val add : ('k, 'v) t -> 'k -> 'v -> unit
 (*@ add h k v
-    consumes k
-    consumes v
+    consumes k @ 'K
+    consumes v @ 'V
     modifies h @ ('K, 'V) T
     ensures
       let b = old (Sequence.cons v h[k]) in
@@ -22,12 +23,13 @@ val add : ('k, 'v) t -> 'k -> 'v -> unit
 
 val find : ('k, 'v) t -> 'k -> 'v
 (*@ v = find h k
+    requires persistent 'k 'v
     preserves h @ ('K, 'V) T
     preserves k @ 'K
     ensures Sequence.hd (h[k]) = v *)
 
 (*@ function cardinality (m : ('k, 'v sequence) fin_map) : integer =
-      fold (λ k s acc -> acc + Sequence.length s) 0 m *)
+      fold (λ k s acc -> acc + length s) 0 m *)
 
 val population : ('k, 'v) t -> int
 (*@ n = population h

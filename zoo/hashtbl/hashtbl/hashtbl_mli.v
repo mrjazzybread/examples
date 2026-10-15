@@ -14,160 +14,210 @@ Require Import
 
 Local Open Scope Z_scope.
 
-Module Declarations (Heap : H) .
+Section Spec.
 
-  Module Primitives := Primitives
-Heap.
+  Context `{zoo_G : !ZooG Σ}.
+
+  Notation iProp := (iProp Σ).
 
   Import Primitives.
 
-  Import Heap.
-
-  Import Fin_maps.
-
-  Class _T_sig  := {
-    T :
-      forall {K} {V}, val ->
+  Class hashtbl٠T٠٠sig `{ZooG Σ}  := {
+    hashtbl٠T :
+      forall {K} {V}, forall `{Inhabited K} `{Inhabited V}, val ->
       (val -> K -> iProp) ->
       (val -> V -> iProp) ->
-      (fin_map K (sequence V)) ->
+      (gospelstdlib٠fin_map K (gospelstdlib٠sequence V)) ->
       iProp
   }.
 
-  Class _create''_sig  := { create'' : val }.
+  Class hashtbl٠_create٠٠sig  := { hashtbl٠_create : val }.
 
-  Class _create''_spec_sig `{@_create''_sig} `{@_T_sig}  := {
-    create''_spec :
-      forall {V} {K}, forall
+  Class hashtbl٠_create_spec٠٠sig `{@hashtbl٠_create٠٠sig}
+  `{@hashtbl٠T٠٠sig zoo_G}
+   := {
+    hashtbl٠_create_spec :
+      forall {V} {K}, ∀
       `{Inhabited V}
       `{Inhabited K}
-      (n'' : val)
+      (_n : val)
       (n : integer)
       (V' : val -> V -> iProp)
       (K' : val -> K -> iProp),
-      {{{  Int  n'' n ∗⌜ n > 0 ⌝  }}}
-      create''  n''
-      {{{  h'' , RET h'';
-        Int  n'' n ∗T  h'' K' V' (__empty (V := sequence V) (K := K))   }}}
+
+      {{{  ocamlprimitives٠Int  _n n ∗⌜ n > 0 ⌝  }}}
+      hashtbl٠_create  _n
+      {{{  _h , RET _h;
+
+      ocamlprimitives٠Int  _n n ∗hashtbl٠T
+
+      _h
+      K'
+      V'
+      (gospelstdlib٠Fin_maps٠__empty (V := gospelstdlib٠sequence V) (K := K))
+
+       }}}
+
   }.
 
-  Class _add''_sig  := { add'' : val }.
+  Definition hashtbl٠__seq_get {V} {K} `{@Inhabited V} `{@Inhabited K} (m : gospelstdlib٠fin_map K (gospelstdlib٠sequence V))
+  (k : K)
+  : gospelstdlib٠sequence V :=
+    if decide ((gospelstdlib٠Fin_maps٠lookup m k) = gospelstdlib٠None) then
+    gospelstdlib٠Sequence٠__empty
+    else
+    gospelstdlib٠Fin_maps٠__seq_get m k.
 
-  Class _add''_spec_sig `{@_add''_sig} `{@_T_sig}  := {
-    add''_spec :
-      forall {V} {K}, forall
+  Class hashtbl٠_add٠٠sig  := { hashtbl٠_add : val }.
+
+  Class hashtbl٠_add_spec٠٠sig `{@hashtbl٠_add٠٠sig}
+  `{@hashtbl٠T٠٠sig zoo_G}
+   := {
+    hashtbl٠_add_spec :
+      forall {V} {K}, ∀
       `{Inhabited V}
       `{Inhabited K}
-      (h'' : val)
-      (h : fin_map K (sequence V))
-      (k'' : val)
+      (_h : val)
+      (h : gospelstdlib٠fin_map K (gospelstdlib٠sequence V))
+      (_k : val)
       (k : K)
-      (v'' : val)
+      (_v : val)
       (v : V)
       (V' : val -> V -> iProp)
       (K' : val -> K -> iProp),
-      {{{  T  h'' K' V' h ∗K'  k'' k ∗V'  v'' v   }}}
-      add''  h'' k'' v''
+
+      {{{  hashtbl٠T  _h K' V' h ∗K'  _k k ∗V'  _v v   }}}
+      hashtbl٠_add  _h _k _v
       {{{ RET ();
 
-      ∃ (_k' : val) (_v' : val),
-      T  h'' K' V' (add k (Sequence.cons v (__seq_get h k)) h) ∗Val
-       k'' _k' ∗Val  v'' _v'
+      ∃
+      (_h' : gospelstdlib٠fin_map K (gospelstdlib٠sequence V))
+      (_k' : val)
+      (_v' : val),
+
+      hashtbl٠T  _h K' V' _h' ∗Val  _k _k' ∗Val  _v _v' ∗⌜
+      let '( b )  :=
+      gospelstdlib٠Sequence٠cons v (hashtbl٠__seq_get h k)
+      in
+      _h' = (gospelstdlib٠Fin_maps٠add k b h)
+      ⌝
 
        }}}
+
   }.
 
-  Class _find''_sig  := { find'' : val }.
+  Class hashtbl٠_find٠٠sig  := { hashtbl٠_find : val }.
 
-  Class _find''_spec_sig `{@_find''_sig} `{@_T_sig}  := {
-    find''_spec :
-      forall {V} {K}, forall
+  Class hashtbl٠_find_spec٠٠sig `{@hashtbl٠_find٠٠sig}
+  `{@hashtbl٠T٠٠sig zoo_G}
+   := {
+    hashtbl٠_find_spec :
+      forall {V} {K}, ∀
       `{Inhabited V}
       `{Inhabited K}
-      (h'' : val)
-      (h : fin_map K (sequence V))
-      (k'' : val)
+      (_h : val)
+      (h : gospelstdlib٠fin_map K (gospelstdlib٠sequence V))
+      (_k : val)
       (k : K)
       (V' : val -> V -> iProp)
       (K' : val -> K -> iProp),
-      {{{  T  h'' K' V' h ∗K'  k'' k   }}}
-      find''  h'' k''
-      {{{  v'' , RET v'';
-        T  h'' K' V' h ∗K'  k'' k ∗V'  v'' (Sequence.hd (__seq_get h k))   }}}
+
+       Primitives.prepr K' -∗
+       Primitives.prepr V' -∗
+
+      {{{  hashtbl٠T  _h K' V' h ∗K'  _k k   }}}
+      hashtbl٠_find  _h _k
+      {{{  _v , RET _v;
+
+      hashtbl٠T  _h K' V' h ∗K'  _k k ∗V'
+       _v (gospelstdlib٠Sequence٠hd (hashtbl٠__seq_get h k))
+       }}}
+
+
   }.
 
-  Definition cardinality {V} {K} `{@Inhabited V} `{@Inhabited K} (m : fin_map K (sequence V))
+  Definition hashtbl٠cardinality {V} {K} `{@Inhabited V} `{@Inhabited K} (m : gospelstdlib٠fin_map K (gospelstdlib٠sequence V))
   : integer :=
-    fold (fun (k : K)
+    gospelstdlib٠Fin_maps٠fold (fun (k : K)
     =>
-    fun (s : sequence V) => fun (acc : integer) => acc + (Sequence.length s)) 0 m.
+    fun (s : gospelstdlib٠sequence V)
+    =>
+    fun (acc : integer) => acc + (gospelstdlib٠Sequence٠length s)) 0 m.
 
-  Class _population''_sig  := { population'' : val }.
+  Class hashtbl٠_population٠٠sig  := { hashtbl٠_population : val }.
 
-  Class _population''_spec_sig `{@_population''_sig} `{@_T_sig}  := {
-    population''_spec :
-      forall {V} {K}, forall
+  Class hashtbl٠_population_spec٠٠sig `{@hashtbl٠_population٠٠sig}
+  `{@hashtbl٠T٠٠sig zoo_G}
+   := {
+    hashtbl٠_population_spec :
+      forall {V} {K}, ∀
       `{Inhabited V}
       `{Inhabited K}
-      (h'' : val)
-      (h : fin_map K (sequence V))
+      (_h : val)
+      (h : gospelstdlib٠fin_map K (gospelstdlib٠sequence V))
       (V' : val -> V -> iProp)
       (K' : val -> K -> iProp),
-      {{{  T  h'' K' V' h   }}}
-      population''  h''
-      {{{  n'' , RET n'';
-        T  h'' K' V' h ∗Int  n'' (cardinality h)   }}}
+
+      {{{  hashtbl٠T  _h K' V' h   }}}
+      hashtbl٠_population  _h
+      {{{  _n , RET _n;
+
+      hashtbl٠T  _h K' V' h ∗ocamlprimitives٠Int
+       _n (hashtbl٠cardinality h)
+       }}}
+
   }.
 
-  Class _iter_rev''_sig  := { iter_rev'' : val }.
+  Class hashtbl٠_iter_rev٠٠sig  := { hashtbl٠_iter_rev : val }.
 
-End Declarations.
+End Spec.
 
-Module Type Obligations (Heap : H) .
+Module Type Obligations.
 
-  Module Declarations := Declarations
-Heap.
+  Section Spec.
 
-  Import Declarations.
+    Context `{zoo_G : !ZooG Σ}.
 
-  (* Lens T *)
+    (* Lens hashtbl٠T *)
 
-  Global Declare Instance _T_inst : _T_sig.
+    Global Declare Instance hashtbl٠T٠٠inst : hashtbl٠T٠٠sig.
 
-  (* Program Value create'' *)
+    (* Program Value hashtbl٠_create *)
 
-  Global Declare Instance _create''_inst : _create''_sig.
+    Global Declare Instance hashtbl٠_create٠٠inst : hashtbl٠_create٠٠sig.
 
-  (* Separation Logic Triple create''_spec *)
+    (* Separation Logic Triple hashtbl٠_create_spec *)
 
-  Global Declare Instance _create''_spec_inst : _create''_spec_sig.
+    Global Declare Instance hashtbl٠_create_spec٠٠inst : hashtbl٠_create_spec٠٠sig.
 
-  (* Program Value add'' *)
+    (* Program Value hashtbl٠_add *)
 
-  Global Declare Instance _add''_inst : _add''_sig.
+    Global Declare Instance hashtbl٠_add٠٠inst : hashtbl٠_add٠٠sig.
 
-  (* Separation Logic Triple add''_spec *)
+    (* Separation Logic Triple hashtbl٠_add_spec *)
 
-  Global Declare Instance _add''_spec_inst : _add''_spec_sig.
+    Global Declare Instance hashtbl٠_add_spec٠٠inst : hashtbl٠_add_spec٠٠sig.
 
-  (* Program Value find'' *)
+    (* Program Value hashtbl٠_find *)
 
-  Global Declare Instance _find''_inst : _find''_sig.
+    Global Declare Instance hashtbl٠_find٠٠inst : hashtbl٠_find٠٠sig.
 
-  (* Separation Logic Triple find''_spec *)
+    (* Separation Logic Triple hashtbl٠_find_spec *)
 
-  Global Declare Instance _find''_spec_inst : _find''_spec_sig.
+    Global Declare Instance hashtbl٠_find_spec٠٠inst : hashtbl٠_find_spec٠٠sig.
 
-  (* Program Value population'' *)
+    (* Program Value hashtbl٠_population *)
 
-  Global Declare Instance _population''_inst : _population''_sig.
+    Global Declare Instance hashtbl٠_population٠٠inst : hashtbl٠_population٠٠sig.
 
-  (* Separation Logic Triple population''_spec *)
+    (* Separation Logic Triple hashtbl٠_population_spec *)
 
-  Global Declare Instance _population''_spec_inst : _population''_spec_sig.
+    Global Declare Instance hashtbl٠_population_spec٠٠inst : hashtbl٠_population_spec٠٠sig.
 
-  (* Program Value iter_rev'' *)
+    (* Program Value hashtbl٠_iter_rev *)
 
-  Global Declare Instance _iter_rev''_inst : _iter_rev''_sig.
+    Global Declare Instance hashtbl٠_iter_rev٠٠inst : hashtbl٠_iter_rev٠٠sig.
+
+  End Spec.
 
 End Obligations.
