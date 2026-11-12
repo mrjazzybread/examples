@@ -1,5 +1,7 @@
 Require Import Gospel.iris.base.
 
+Require Import stdpp.gmap.
+
 Require Import
   Stdlib.Floats.Floats
   Stdlib.ZArith.BinIntDef
@@ -24,10 +26,11 @@ Section Spec.
 
   Class hashtbl٠T٠٠sig `{ZooG Σ}  := {
     hashtbl٠T :
-      forall {K} {V}, forall `{Inhabited K} `{Inhabited V}, val ->
+      forall {K} {V},
+      forall `{Inhabited K} `{Inhabited V}, val ->
       (val -> K -> iProp) ->
       (val -> V -> iProp) ->
-      (gospelstdlib٠fin_map K (gospelstdlib٠sequence V)) ->
+      (gospelstdlib٠Fin_maps٠t K (gospelstdlib٠sequence V)) ->
       iProp
   }.
 
@@ -120,17 +123,18 @@ Section Spec.
       (_k : val)
       (k : K)
       (V' : val -> V -> iProp)
-      (K' : val -> K -> iProp),
-
-       Primitives.prepr K' -∗
-       Primitives.prepr V' -∗
+      (K' : val -> K -> iProp)
+      `{∀ _v v, Persistent (K' _v v)}
+      `{∀ _v v, Persistent (V' _v v)}
+,
 
       {{{  hashtbl٠T  _h K' V' h ∗K'  _k k   }}}
       hashtbl٠_find  _h _k
       {{{  _v , RET _v;
 
       hashtbl٠T  _h K' V' h ∗K'  _k k ∗V'
-       _v (gospelstdlib٠Sequence٠hd (hashtbl٠__seq_get h k))
+       _v (gospelstdlib٠Sequence٠hd (hashtbl٠__seq_get h k)) ∗
+       ⌜ gospelstdlib٠Sequence٠length (hashtbl٠__seq_get h k) > 0 ⌝
        }}}
 
 

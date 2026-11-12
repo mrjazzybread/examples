@@ -1,6 +1,7 @@
 Require Import Gospel.iris.base.
 Require Import hashtbl_mli.
 Require Export hashtbl__types hashtbl__code.
+Require Import stdpp.gmap.
 
 From zoo Require Import
   prelude.
@@ -84,7 +85,8 @@ Context `{IhK: Inhabited K, IhV: Inhabited V}.
 Variable K' : val -> K -> iProp.
 Variable V' : val -> V -> iProp.
 
-Notation hmap := (gospelstdlib٠fin_map K (list V)) (only parsing).
+Notation hmap' V := (gmap K (list V)) (only parsing).
+Notation hmap := (hmap' V) (only parsing).
 Notation bucket := (list (K * V)).
 
 Parameter hash : K -> Z.
@@ -322,10 +324,9 @@ Hint Rewrite
   lookup_total_empty_list
   using done : cmap.
 
-Import gospelstdlib_proof.Dummy_map.
 Hint Rewrite
-  (fin_maps.lookup_total_insert_ne (M:=fmap K) (A:=list V))
-  (fin_maps.lookup_total_insert_eq (M:=fmap K) (A:=list V))
+  (fin_maps.lookup_total_insert_ne (M:=gmap K) (A:=list V))
+  (fin_maps.lookup_total_insert_eq (M:=gmap K) (A:=list V))
   using done : cmap.
 
 Ltac hmap := autorewrite with cmap.
@@ -365,6 +366,7 @@ Definition rm_add (m : hmap) k v :=
 Lemma cardinality_empty :
  cardinality ∅ = 0.
 Proof.
+  unfold cardinality. simpl.
   apply map_fold_empty.
 Qed.
 
@@ -385,7 +387,7 @@ Qed.
 Lemma cardinality_nonneg :
   ∀ m, cardinality m >= 0.
 Proof.
-  intros.
+  simpl. intros.
   induction m as [|k l] using map_first_key_ind.
   - by rewrite cardinality_empty.
   - erewrite cardinality_insert_fresh; eauto.
@@ -400,7 +402,7 @@ Lemma cardinality_delete_present :
     m !! k = Some l ->
     (cardinality (delete k m) + len l)%Z = n.
 Proof.
-  intros. subst n. unfold cardinality. simpl.
+  simpl. intros. subst n. unfold cardinality. simpl.
   erewrite map_fold_delete with (m:=m); tc.
 Qed.
 
@@ -417,19 +419,21 @@ Proof.
 Qed.
 
 Lemma cardinality_insert :
-  forall m k l n,
+  forall (m : hmap) k l n,
     cardinality m = n ->
     cardinality (<[k:=l]>m) = (n + len l - len (m !!! k))%Z.
 Proof.
+  simpl.
   intros m k l n H1.
   destruct (decide (m !! k = Datatypes.None)).
   - hmap. erewrite cardinality_insert_fresh by auto.
     length. lia.
   - rewrite <- insert_delete_eq.
-    erewrite cardinality_insert_fresh with (n:=(n - len (m !!! k))%Z). lia.
+    erewrite cardinality_insert_fresh with (n:=(n - len (m !!! k))%Z).
+    + lia.
     + erewrite <- cardinality_delete_present_alt; auto with lia.
       by hmap.
-    + by rewrite lookup_delete_eq.
+    + simpl. by rewrite lookup_delete_eq.
 Qed.
 
 Lemma cardinality_delete :
@@ -451,21 +455,20 @@ Qed.
 Ltac cinsert n := erewrite cardinality_insert by auto.
 
 Lemma cardinality_empty_lists :
-  forall m,
-    (∀ k, m !!! k = []) →
-    cardinality m = 0%Z.
+  forall (m : hmap),
+    (∀ k, len (m !!! k) = 0) →
+    cardinality m = 0.
 Proof.
-  intros m Hempty.
+  simpl. intros m Hempty.
   induction m as [|k v m Hnone Hfirst Ih] using map_first_key_ind.
-  unfold cardinality. simpl.
+  unfold cardinality. simpl in *.
   by rewrite map_fold_empty.
-  erewrite cardinality_insert.
+  erewrite cardinality_insert with (n:=0).
   - hmap. list. specialize Hempty with k.
-    rewrite fin_maps.lookup_total_insert_eq in Hempty.
-    subst. by list.
+    by rewrite fin_maps.lookup_total_insert_eq in Hempty.
   - apply Ih. intros k'.
     specialize Hempty with k'.
-    rewrite fin_maps.lookup_total_insert in Hempty.
+    erewrite fin_maps.lookup_total_insert in Hempty.
     case_decide; auto.
     subst. by hmap.
 Qed.
@@ -502,10 +505,9 @@ Proof.
   simpl. intros.
   unfold rm.
   cinsert n.
-  remember (m !!! k) as l eqn:E.
+  remember (m !!! k) as l.
   destruct l. done.
   subst. simpl in *.
-  rewrite <- E.
   by length.
 Qed.
 
@@ -543,8 +545,8 @@ Hint Rewrite
   cardinality_rm_add_empty
   using done : card.
 
-Lemma cardinality_extensionality :
-  ∀ (m1 : hmap) m2,
+Lemma cardinality_extensionality  :
+  ∀ (m1 : hmap) (m2 : hmap),
     (∀ k, m1 !!! k = m2 !!! k) →
     cardinality m1 = cardinality m2.
 Proof.
@@ -553,7 +555,8 @@ Proof.
   - hmap. rewrite cardinality_empty.
     rewrite cardinality_empty_lists; auto.
     intros k. specialize HLookup with k.
-    by rewrite lookup_total_empty in HLookup.
+    rewrite lookup_total_empty in HLookup.
+    by rewrite- HLookup.
   - erewrite cardinality_insert by auto.
     hmap. erewrite Ih with (delete k m2).
     { erewrite cardinality_delete; auto.
@@ -1270,21 +1273,31 @@ Proof.
     do 2 iStep. iFrame. by erewrite cardinality_extensionality.
 Qed.
 
-Parameter eq : K -> K -> Prop.
 Axiom hashtbl٠eq_spec : ∀ _k1 k1 _k2 k2,
   {{{ K' _k1 k1 ∗ K' _k2 k2 }}}
     hashtbl٠eq _k1 _k2
   {{{ b, RET #b; K' _k1 k1 ∗
                  K' _k2 k2 ∗
-                 ⌜ b = true ↔ eq k1 k2 ⌝ }}}.
+                 ⌜ b = true ↔ k1 = k2 ⌝ }}}.
 
-Lemma hashtbl٠find_bucket_spec _b b _k k :
-  Primitives.prepr V' -∗
+Fixpoint find_assoc (b : bucket) (k : K) :=
+  match b with
+  |[] => inhabitant
+  |h :: t =>
+     let (k', v) := h in
+     if decide (k' = k)
+     then v
+     else find_assoc t k
+  end.
+
+Lemma hashtbl٠find_bucket_spec _b b _k k
+  `{∀ _v v, Persistent (V' _v v)} :
   {{{ Bucket _b b ∗ K' _k k }}}
     hashtbl٠find_bucket _b _k
-  {{{ _v, RET _v; ∃ v, Bucket _b b ∗ V' _v v }}}.
+  {{{ _v, RET _v; Bucket _b b ∗
+         V' _v (find_assoc b k) ∗
+         ⌜ filter_key k b ≠ [] ⌝ }}}.
 Proof.
-  iIntros "#PK". iModIntro.
   iIntros "%ϕ [H K] Hϕ".
   iInduction b as [|[k' v'] t Ih]
                     forall (_b); wp_rec.
@@ -1292,17 +1305,22 @@ Proof.
     wp_pures. wp_apply diverge.diverge𑁒spec.
   - simpl.
     iDestruct "H" as
-      "(% & % & % & % & -> & ? & ? & ? & ? & K'' & V' & ?)".
+      "(% & % & % & % & -> & ? & ? & ? & ? & K'' & #V' & ?)".
   iSteps. iModIntro.
   wp_apply (hashtbl٠eq_spec with "[K'' K]").
   { iFrame "K K''". }
-  iIntros "% (? & ? & %)".
+  iIntros "% (? & ? & %Heq)".
   destruct b.
-    + iAssert (□ V' _v v')%I with "[//]" as "#V''".
-      iSteps.
-    + wp_pures. wp_load.
+    + wp_pures. wp_load. iModIntro. iApply "Hϕ".
+      iFrame. iSplit. 1: iSteps.
+      rewrite decide_True. { tauto. }
+      rewrite decide_True. { tauto. }
+      iFrame "V'". done.
+    + wp_load.
       iApply ("Ih" with "[$] [$]").
-      iSteps.
+      iIntros "!> % (? & V & %)". iStep.
+      rewrite decide_False. by rewrite- Heq.
+      iFrame "V". iSteps. destruct decide; done.
 Qed.
 
 Lemma seq_get_lookup (m : hmap) k:
@@ -1312,6 +1330,18 @@ Proof.
   case_decide; auto.
   rewrite lookup_total_alt. by rewrite H.
 Qed.
+
+Lemma find_assoc_spec k b :
+  ∀ b', b' = (filter_key k b) ->
+  find_assoc b k = (map snd b') !!! 0.
+Proof.
+  intros. induction b as [|[k' v] t Ih].
+  - by subst.
+  - simpl. case_decide.
+    + subst. by filter.
+    + apply Ih; auto. subst. by filter.
+Qed.
+
 End spec'.
 
 Global Instance hashtbl٠T٠٠inst : hashtbl٠T٠٠sig :=
@@ -1340,13 +1370,14 @@ Proof.
       by apply not_elem_of_nil in H3.
   - intros ?**. do 2 list in *. rewrite lookup_total_empty.
     by subst.
-  - symmetry. by apply cardinality_empty.
 Qed.
 
 Global Instance hashtbl٠_population٠٠inst : hashtbl٠_population٠٠sig :=
   { hashtbl٠_population := hashtbl٠population }.
+
 Ltac destructHashtblArray H :=
   iDestruct H as "(%vs & %tbl & % & Harray & (Htbl & % & % & % & %))".
+
 Ltac destructHashtbl H :=
   set (x := ("(%lh & %arr & %card & %H1 & H2 & " ++ H ++ " & H3 & %)")%string);
   iDestruct H as x;
@@ -1419,8 +1450,8 @@ Global Instance hashtbl٠_find٠٠inst : hashtbl٠_find٠٠sig :=
 #[refine] Global Instance hashtbl٠_find_spec٠٠inst : hashtbl٠_find_spec٠٠sig := { }.
 Proof.
   simpl. intros ?? IhK IhV.
-  iIntros. iModIntro.
-  iIntros "%ϕ [H K] Hϕ".
+  intros.
+  iIntros "[H #K] Hϕ".
   destructHashtbl "H".
   wp_rec. subst _h. wp_load.
   wp_pures.
@@ -1428,19 +1459,249 @@ Proof.
   iPoseProof (Tbl_len with "Htbl") as "[Htbl %Hlen]".
   wp_apply+ (hashtbl٠index_spec K' V' with "[$K]").
   { iPureIntro. lia. }
-  iIntros "% [K%]".
+  iIntros "% [_%]".
   wp_apply+ (array٠get𑁒spec with "[Harray]") as "[% Harray]".
   { iFrame. iPureIntro. intros.
     by rewrite list_lookup_alt. }
   wp_pures.
-  iDestruct (Tbl_peek with "[$] [//] [//]") as "[? ?]".
-  iAssert (□ K' _k k)%I with "[//]" as "?".
-  wp_apply (hashtbl٠find_bucket_spec K' V' (vs !!! r) (tbl !!! r) with "[//] [$]").
-  iSteps; rewrite Hlen; by subst.
+  iDestruct (Tbl_peek with "[$] [//] [//]") as "[? Htbl']".
+  wp_apply (hashtbl٠find_bucket_spec K' V' (vs !!! r) (tbl !!! r) with "[$]"). iIntros "% (Hb & ? & %)".
+  iStep. iFrame "K". rewrite seq_get_lookup; auto.
+  erewrite find_assoc_spec; eauto. iFrame.
+  erewrite H6. iFrame. iSplit; iSteps.
+  1, 2: rewrite Hlen; by subst.
+  all: subst r n; rewrite <- Hlen in *; eauto.
+  unfold gospelstdlib_proof.Proofs.lengthZ.
+  rewrite List.length_map. iPureIntro.
+  destruct filter; done.
 Qed.
 
 Global Instance hashtbl٠_iter_rev٠٠inst : hashtbl٠_iter_rev٠٠sig :=
   { hashtbl٠_iter_rev := hashtbl٠iter_rev }.
+
+Inductive borrow (A : Type) : Type :=
+ | Borrowed : val -> borrow A
+ | Owned : val -> A -> borrow A.
+
+Global Instance Borrow_inh A : Inhabited (borrow A) :=
+  populate (Borrowed A ()).
+
+Definition Borrow {V} (R : val -> V -> iProp) _v v :=
+  match v with
+  |Borrowed _ v => Primitives.Val _v v
+  |Owned _ _v' m => (⌜ _v' = _v ⌝ ∗ R _v m)%I
+  end.
+
+Definition value {V} (v : borrow V) :=
+  match v with
+  |Borrowed _ v => v
+  |Owned _ v _ => v
+  end.
+
+Definition available {V} (v : borrow V) :=
+  match v with Borrowed _ _ => False | Owned _ _ _ => False end.
+
+Context {K V : Type}.
+Context `{IhK: Inhabited K, IhV: Inhabited V}.
+Variable K' : val -> K -> iProp.
+Context `{∀ _k k, Persistent (K' _k k)}.
+Variable V' : val -> V -> iProp.
+
+Notation bmap := (gmap K (list (borrow V))) (only parsing).
+
+Notation Borrow_list b := ([∗ list] v ∈ b, Borrow V' (value v) v)%I (only parsing).
+
+Definition BorrowHashtbl (h : val) (m : bmap) : iProp :=
+  ∃ m', Hashtbl K' Primitives.Val h m' ∗
+          ⌜ ∀ k, m' !!! k = fmap value (m !!! k)⌝ ∗
+          [∗ map] b ∈ m,
+          Borrow_list b.
+
+Global Instance Val_persistent :
+  Persistent (∀ _v v, Primitives.Val _v v).
+Proof.
+  unfold Persistent. iIntros.
+  by iModIntro.
+Qed.
+
+Lemma borrow_find_spec :
+  ∀ _h h _k k,
+    {{{ BorrowHashtbl _h h ∗ K' _k k }}}
+      hashtbl٠find _h _k
+    {{{ _v, RET _v; BorrowHashtbl _h h ∗ ⌜ _v = value ((h !!! k) !!! 0) ⌝ }}}.
+Proof.
+  simpl.
+  intros. iIntros "((% & H & %Hv & ?) & #K') ?".
+  wp_apply (hashtbl٠_find_spec (K:=K) (V:=val) with "[H K']"); simpl; auto; eauto with typeclass_instances.
+  iIntros "% (? & ? & %Hget & %Hlen)".
+  iStep. rewrite seq_get_lookup in Hget Hlen; eauto.
+  iFrame. iSplit; auto.
+  specialize Hv with k.
+  subst _v. rewrite Hv.
+  rewrite <- list_lookup_total_fmap; eauto.
+  rewrite Hv in Hlen. unfold gospelstdlib_proof.Proofs.lengthZ in *.
+  rewrite list.length_fmap in Hlen.
+  unfold listz.length. split; try lia.
+Qed.
+
+Lemma create_borrowable n :
+  {{{ ⌜ n > 0 ⌝ }}}
+    hashtbl٠create #n
+    {{{ _h, RET _h; BorrowHashtbl _h ∅ }}}.
+Proof.
+  iIntros.
+  wp_apply (hashtbl٠_create_spec (K:=K) (V:=val)); simpl; eauto.
+  iIntros "%_h [_?]". iStep.
+  iFrame. iSplit.
+  { iPureIntro. intro. by rewrite lookup_total_empty. }
+  { by iApply big_sepM_empty. }
+Qed.
+
+Notation cardinality := hashtbl٠cardinality.
+
+(* Lemma population_borrowable _h h : *)
+(*   {{{ BorrowHashtbl _h h }}} *)
+(*     hashtbl٠_population _h *)
+(*   {{{ n, RET #n; BorrowHashtbl _h h ∗ ⌜ n = cardinality h ⌝ }}}. *)
+(* Proof. *)
+(*   simpl. iIntros "%ϕ (% & H & % & ?) **". *)
+(*   wp_apply (hashtbl٠_population_spec (K:=K) (V:=val) with "[H]"). *)
+(*   { iFrame. } *)
+(*   simpl. iIntros "% [? ->]". iStep. *)
+(*   iFrame. iSplit; eauto. iPureIntro. *)
+(*   simpl in *. *)
+(* Admitted. *)
+
+Lemma add_borrowable _h h _k k _v v :
+  {{{ BorrowHashtbl _h h ∗ K' _k k ∗ V' _v v }}}
+    hashtbl٠_add _h _k _v
+    {{{ RET (); BorrowHashtbl _h (<[k:=Owned V _v v :: h !!! k]>h) }}}.
+Proof.
+  iIntros "%ϕ ((% & H & % & B) & #K & V) ?".
+  wp_apply (hashtbl٠_add_spec (K:=K) (V:=val) with "[H]").
+  { iFrame. by iFrame "K". }
+  simpl. iIntros "(% & % & % & ? & -> & -> & ->)". iStep.
+  iFrame. iSplit.
+  { iPureIntro. intros k'.
+    rewrite seq_get_lookup; eauto.
+    destruct (decide (k' = k)).
+    { subst k'. do 2 rewrite fin_maps.lookup_total_insert_eq.
+      rewrite fmap_cons.
+      by f_equal. }
+    { do 2 (rewrite fin_maps.lookup_total_insert;
+      rewrite decide_False; auto). } }
+  { Search big_sepM bi_forall.
+    remember (h !! k) as b'.
+    destruct b'.
+    - iApply (big_sepM_insert_override_2 with "[$]"); eauto.
+      iIntros. simpl. iFrame.
+      rewrite (lookup_total_correct _ _ l); auto.
+    - iApply (big_sepM_insert); auto.
+      rewrite lookup_total_alt. rewrite- Heqb'.
+      iFrame. by simpl. }
+Qed.
+
+Lemma split_borrow_list l (i : nat) _v v :
+  ⌜ l !! i = Some (Owned _ _v v) ⌝ -∗
+  Borrow_list l -∗
+  Borrow_list (<[i:=Borrowed _ _v]>l) ∗ V' _v v.
+Proof.
+  iInduction l as [|b l Ih] forall (i); iIntros "%Hi Hb".
+  - by rewrite list.lookup_nil in Hi.
+  - simpl. destruct i; rewrite list.lookup_cons in Hi.
+    + rewrite insert_cons_l; auto. simpl.
+      injection Hi as Hi. subst b.
+      simpl. iDestruct "Hb" as "[[_?] ?]".
+      by iFrame.
+    + rewrite insert_cons_r; try lia.
+      iSteps. iPureIntro. by rewrite Nat.sub_0_r.
+Qed.
+
+Lemma logical_borrow _h h _v v k b (i : nat) :
+  BorrowHashtbl _h h -∗
+  ⌜ b = (h !!! k) ⌝ -∗
+  ⌜ b !! i = Some (Owned _ _v v) ⌝ -∗
+  BorrowHashtbl _h (<[k:=(<[i:=Borrowed _ _v]>b)]>h) ∗ V' _v v.
+Proof.
+  iIntros "(% & ? & % & Hb) % %". iFrame.
+  assert (Hid: <[k:=b]> (delete k h) = h).
+  { apply insert_delete_id.
+    remember (h !! k) as l.
+    rewrite lookup_total_alt in H1.
+    destruct l; simpl in *; rewrite <- Heql in H1; f_equal; auto.
+    subst b. simpl in *. by rewrite list.lookup_nil in H2. }
+  rewrite-{1} Hid.
+  iApply big_sepM_insert in "Hb".
+  { by rewrite lookup_delete_eq. }
+  iDestruct "Hb" as "[Hl Hb]".
+  iDestruct (split_borrow_list b i with "[//] [$]") as "[Hl?]".
+  iFrame. iSplit.
+  { iPureIntro. intro k'.
+    rewrite fin_maps.lookup_total_insert. case_decide; auto.
+    subst k'. rewrite list_fmap_insert. simpl.
+    rewrite list.list_insert_id.
+    rewrite list.list_lookup_fmap.
+    - by rewrite H2.
+    - by subst. }
+  rewrite <- insert_delete_eq.
+  iApply (big_sepM_insert (λ k b, Borrow_list b) (delete k h)  with "[$]").
+  apply lookup_delete_eq.
+Qed.
+
+Lemma logical_return _h h _v v k b (i : nat) :
+  b = (h !!! k) →
+  b !! i = Some (Borrowed _ _v) →
+  BorrowHashtbl _h h -∗
+  V' _v v -∗
+  BorrowHashtbl _h (<[k:=(<[i:=Owned _ _v v]>b)]>h).
+Proof.
+  iIntros "%Hb %Helt (% & ? & % & Hb) Hv".
+  assert (Hid: <[k:=b]> (delete k h) = h).
+  { apply insert_delete_id.
+    remember (h !! k) as l.
+    rewrite lookup_total_alt in Hb.
+    destruct l; simpl in *; rewrite <- Heql in Hb; f_equal; auto.
+    subst b. simpl in *. by rewrite list.lookup_nil in Helt. }
+  rewrite-{1} Hid.
+  iApply big_sepM_insert in "Hb".
+  { by rewrite lookup_delete_eq. }
+  iDestruct "Hb" as "[Hl Hb]".
+  iFrame. iSplit.
+  { iPureIntro. intro k'.
+    rewrite fin_maps.lookup_total_insert. case_decide; auto.
+    subst k'. rewrite list_fmap_insert. simpl.
+    rewrite list.list_insert_id.
+    rewrite list.list_lookup_fmap.
+    - by rewrite Helt.
+    - by subst. }
+  rewrite <- insert_delete_eq.
+  iApply (big_sepM_insert (λ k b, Borrow_list b) (delete k h)).
+  { apply lookup_delete_eq. }
+  iFrame. iApply (big_sepL.big_sepL_insert with "[$]").
+  { by eapply list.lookup_lt_Some. }
+  by iFrame.
+Qed.
+
+Definition model v : V := match v with
+  |Owned _ _ m => m
+  |Borrowed _ _ => inhabitant
+end.
+
+(* Lemma all_available (h : val) (m : bmap) (m' : gmap K (list V)) : *)
+(*   ⌜ (∀ k, Forall available (m !!! k)) ⌝ -∗ *)
+(*   ⌜ m' = (fmap (FMap:=list_fmap) model) <$> m ⌝ -∗ *)
+(*   BorrowHashtbl h m -∗ *)
+(*   Hashtbl K' V' h m'. *)
+(* Proof. *)
+(*   iIntros "%Hav %Hfmap (%m'' & H & %Helts & ?)". *)
+(*   destructHashtbl "H". *)
+(*   iInduction m as [|k v Ih1 Ih2 Ih3] using map_first_key_ind. *)
+(*   - rewrite fmap_empty in Hfmap. subst m'. *)
+(*     setoid_rewrite lookup_total_empty in Helts. *)
+(*     assert (tbl = replicate n []). *)
+(*     admit. subst tbl. *)
+(*     iFrame. repeat (repeat iSplit; eauto). *)
+
 
 End spec.
 End Proofs.
