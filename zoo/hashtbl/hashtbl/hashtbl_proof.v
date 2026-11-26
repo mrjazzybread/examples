@@ -24,6 +24,27 @@ Notation len := length.
 
 Implicit Types ℓ : location.
 
+Inductive borrow (A : Type) : Type :=
+ | Borrowed : val -> borrow A
+ | Owned : val -> A -> borrow A.
+
+Arguments Borrowed {A}.
+Arguments Owned {A}.
+
+Global Instance Borrow_inh A : Inhabited (borrow A) :=
+  populate (Borrowed ()).
+
+Ltac clear_emp := try (iEval (setoid_rewrite bi.sep_emp)).
+
+Definition value {V} (v : borrow V) :=
+  match v with
+  |Borrowed v => v
+  |Owned v _ => v
+  end.
+
+Definition available {V} (v : borrow V) :=
+  match v with Borrowed _ => False | Owned _ _ => True end.
+
 Ltac iPack :=
   repeat (try iSplit; (try iExists _)); try iPureIntro.
 Module Proofs : hashtbl_mli.Obligations.
@@ -31,6 +52,13 @@ Section spec.
 
 Context `{zoo_G : !ZooG Σ}.
 Notation iProp := (iProp Σ).
+
+Definition Borrow {V} (R : val -> V -> iProp) _v v :=
+  match v with
+  |Borrowed v => Primitives.Val _v v
+  |Owned _v' m => (⌜ _v' = _v ⌝ ∗ R _v m)%I
+  end.
+
 
 Lemma array٠set𑁒spec t (i : Z) vs (v : val) :
   {{{
@@ -124,8 +152,7 @@ Definition valid_buckets (n : Z) (tbl : list bucket) (m : hmap) : Prop :=
   forall i b k,
     indexZ k n = i ->
     b = filter_key k (tbl !!! i) ->
-    m !!! k = map snd b.
-
+    m !!! k = snd <$> b.
 
 (* If a key [k] is in a bucket of index [i], then [i] must correspond
    to the hash of [k]. *)
@@ -691,7 +718,7 @@ Lemma Tbl_remove i n _tbl tbl :
   ⌜ i >= 0 ⌝ -∗
   ⌜ i < len _tbl ⌝ -∗
   Tbl (drop i _tbl) (drop i tbl) -∗
-  Bucket (_tbl !!! i) (tbl !!! i) ∗
+    Bucket (_tbl !!! i) (tbl !!! i) ∗
     Tbl (drop (i + 1) _tbl) (drop (i + 1) tbl).
 Proof.
   iInduction n as [|n' Ih] forall (i tbl _tbl);
@@ -796,93 +823,173 @@ Proof.
     subst. by rewrite H3.
 Qed.
 
-(* Maybe have a boolean flag to factorize these two. *)
-Definition NON_DESTRUCTIVE_ITER {A A'}
-  (permitted : list A -> Prop)
-  (complete : list A -> Prop)
-  (E : A' -> A -> iProp)
-  (S : iProp)
-  (body : expr)
-  (loop : A' -> expr)
+(* Definition ITER {_A A} *)
+(*   (permitted : list A -> Prop) *)
+(*   (complete : list A -> Prop) *)
+(*   (E : _A -> A -> iProp) *)
+(*   (S : iProp) *)
+(*   (body : expr) *)
+(*   (loop : _A -> expr) *)
+(*   := *)
+(*   ∀ inv, *)
+(*     (∀ (_x : _A) (x : A) (h1 : list A) (h2 : list A), *)
+(*        {{{ E _x x ∗ inv h1 ∗ ⌜ h2 = h1 ++ {[x]} ⌝ ∗ ⌜ permitted h2 ⌝ }}} *)
+(*        loop _x *)
+(*        {{{ RET (); inv h2 }}}) -∗ *)
+(*   {{{ inv [] ∗ ⌜ permitted [] ⌝ ∗ S }}} *)
+(*     body *)
+(*   {{{ RET (); ∃ h, inv h ∗ ⌜ complete h ⌝ }}}. *)
+Notation destroy_if b S := (if b : bool then emp else S)%I.
+
+Section ITER.
+
+Definition ITER {P}
+  (init : P)
+  (elements : iProp)
+  (body : P -> P -> iProp -> iProp)
+  (complete : P -> Prop)
+  (destructive : bool)
+  (post : iProp -> iProp)
   :=
   ∀ inv,
-    (∀ (_x : A') (x : A) (h1 : list A) (h2 : list A),
-       {{{ E _x x ∗ inv h1 ∗ ⌜ h2 = h1 ++ {[x]} ⌝ ∗ ⌜ permitted h2 ⌝ }}}
-       loop _x
-       {{{ RET (); E _x x ∗ inv h2 }}}) -∗
-  {{{ inv [] ∗ ⌜ permitted [] ⌝ ∗ S }}}
-    body
-  {{{ RET (); ∃ h, inv h ∗ ⌜ complete h ⌝ ∗ S }}}.
+    □ (∀ j1 j2,
+        inv j1 -∗
+        body j1 j2 (inv j2)) -∗
+    □ (inv init -∗
+       elements -∗
+       post
+        (∃ j, ⌜ complete j ⌝ ∗ inv j ∗ destroy_if destructive elements )).
+End ITER.
 
-Definition ITER {A A'}
-  (permitted : list A -> Prop)
-  (complete : list A -> Prop)
-  (E : A' -> A -> iProp)
-  (S : iProp)
-  (body : expr)
-  (loop : A' -> expr)
-  :=
-  ∀ inv,
-    (∀ (_x : A') (x : A) (h1 : list A) (h2 : list A),
-       {{{ E _x x ∗ inv h1 ∗ ⌜ h2 = h1 ++ {[x]} ⌝ ∗ ⌜ permitted h2 ⌝ }}}
-       loop _x
-       {{{ RET (); inv h2 }}}) -∗
-  {{{ inv [] ∗ ⌜ permitted [] ⌝ ∗ S }}}
-    body
-  {{{ RET (); ∃ h, inv h ∗ ⌜ complete h ⌝ }}}.
+Section HITER.
 
-Lemma bucket_iter_right_spec (_b : val) b (f : val) :
-  ITER (λ h, h `prefix_of` reverse b)
-    (λ h, h = reverse b)
-    (λ (_e : val * val) e,
-      ∃ k v, let (_k, _v) := _e in
-             ⌜ e = (k, v) ⌝ ∗ K' _k k ∗ V' _v v)%I
-    (Bucket _b b)
-    (hashtbl٠bucket_iter_right _b f)
-    (λ x, let (k, v) := x in f k v)%E.
+Context {_A A : Type}.
+Variable init : list A.
+Variable elements : iProp.
+Variable E : _A -> A -> iProp.
+Variable permitted : list A -> Prop.
+Variable complete : list A -> Prop.
+Variable destructive : bool.
+
+Definition HITER post step :=
+  ITER init elements
+  (λ h1 h2 Q,
+      ∀ (_x : _A) (x : A),
+       E _x x -∗
+       ⌜ init `prefix_of` h1 ⌝ -∗
+       ⌜ h1 ++ {[x]} = h2 ⌝ -∗
+       ⌜ permitted h2 ⌝ -∗
+       step _x (Q ∗ destroy_if destructive (E _x x))
+  )%I complete destructive post.
+
+Notation to_wp expr Q :=
+  (∀ ϕ, ▷ (Q -∗ ϕ ()%V) -∗ WP expr {{ v, ϕ v }})%I (only parsing).
+
+Notation to_pure_wp Q := (∀ ϕ, (Q -∗ ϕ) -∗ ϕ)%I (only parsing).
+
+Definition HITER_WP body loop :=
+  HITER (λ Q, to_wp loop Q) (λ _x Q, to_wp (body _x) Q).
+
+Definition HITER_PURE := HITER (λ Q, to_pure_wp Q) (λ _ Q, to_pure_wp Q)%I.
+
+End HITER.
+
+Definition ITER_SEQ_REV {_A A} s elements (E : _A -> A -> iProp) destructive body loop :=
+  HITER_WP [] elements E
+    (λ h, h `prefix_of` reverse s)
+    (λ h, h = reverse s)
+    destructive
+    body
+    loop.
+
+Definition ITER_SEQ_LOGICAL {_A A} s elements (E : _A -> A -> iProp) :=
+  HITER_PURE [] elements E
+    (λ h, h `prefix_of` s)
+    (λ h, h = s)
+    true.
+
+Definition Pair (_e : val * val) e : iProp :=
+  ∃ k v, let (_k, _v) := _e in
+         ⌜ e = (k, v) ⌝ ∗ K' _k k ∗ V' _v v.
+
+Opaque reverse.
+Hint Rewrite @reverse_cons : clist.
+
+Ltac unfold_iter :=
+  unfold ITER_SEQ_LOGICAL, ITER_SEQ_REV, HITER_WP, HITER_PURE, HITER, ITER.
+
+Ltac intro_iter :=
+  unfold_iter;
+  clear_emp;
+  iIntros "%inv #Hstep !>".
+
+Lemma bucket_iter_rev_logical (_b : val) b :
+  ITER_SEQ_LOGICAL (reverse b) (Bucket _b b) Pair.
 Proof.
-  intros.
-  unfold ITER.
-  iIntros "%inv #f_spec".
-  iModIntro.
-  iInduction b as [|[k v] b] "IH" forall (_b); simpl in *;
-  iIntros "%ϕ (Hinv & _ & Hbucket) Hϕ";
-  wp_rec; subst; wp_pures.
-  - iDestruct "Hbucket" as "%". subst.
-    wp_pures. iApply "Hϕ". eauto.
-  - iDestruct "Hbucket" as "(% & % & % & % & % & ? & ? & ? & ? & K & V & Hb)".
-    subst. do 3 iStep. iIntros "!> _". wp_load.
-    wp_apply+ ("IH" with "[] [Hinv $Hb] ").
-    + iIntros "!> %_x **!>% (E & Hinv' & [% %]) Hϕ".
-      iSpecialize ("f_spec" $! _x).
-      destruct _x.
-      iDestruct "E" as
-        "(% & % & -> & K & V)".
-      wp_apply+ ("f_spec" with "[Hinv' K V]").
-      2: auto.
-      iFrame. rewrite reverse_cons.
-      repeat iSplit; auto. iPureIntro.
-      by apply prefix_app_r.
-    + iFrame.
-      iPureIntro. apply prefix_nil.
-    + iIntros "(%h & Inv & %Hcomplete)".
-      wp_pure. iSpecialize ("f_spec" $! (_k, _v)).
-      do 2 wp_load.
-      wp_apply ("f_spec" with "[Inv $K $V]") as "H".
-      { iFrame. iSplit; eauto.
-        rewrite reverse_cons.
-        by subst. }
-      iApply "Hϕ". iFrame.
-      by rewrite reverse_cons.
+  intro_iter. iIntros "Hinv Helts %ϕ ?". iStep.
+  iExists _. iSplit; eauto.
+  iInduction b as [|[k v] b] "Ih" forall (_b); auto.
+    iDestruct "Helts" as
+    "(% & % & % & % & % & ? & ? & ? & ? & K & V & Hb)".
+  rewrite reverse_cons.
+  iApply ("Hstep" with "[Hinv Hb] [K V] [] [//]").
+  - iApply ("Ih" with "[] [$] [$]").
+    iIntros "!> % % ? % % ? % % %". subst.
+    iApply ("Hstep" with "[$] [$] [//] [//] []").
+    iPureIntro. by apply prefix_app_r.
+  - Unshelve. 2: apply (_k, _v). iSteps.
+  - iPureIntro. apply prefix_nil.
+  - done.
+  - iSteps.
+Qed.
+
+Lemma bucket_iter_right_spec destructive (_b : val) b (f : val) :
+  ITER_SEQ_REV
+    b (Bucket _b b)
+    Pair
+    destructive
+    (λ x, let (_k, _v) := x in f _k _v)
+    (hashtbl٠bucket_iter_right _b f).
+Proof.
+  intro_iter.
+  iInduction b as [|[k v] b] "Ih" forall (_b); simpl in *;
+  iIntros "Hinv Helts %ϕ Hϕ"; wp_rec; subst; wp_pures.
+  - iDestruct "Helts" as "%". subst.
+    destruct destructive; iSteps.
+  - iDestruct "Helts" as
+      "(% & % & % & % & % & ? & ? & ? & ? & K & V & Hb)".
+    subst. iStep 5. wp_load. wp_apply ("Ih" with "[] [$] [$]").
+    + iIntros "!>* ? % % (% & % & ?) % % % % ?".
+      wp_apply ("Hstep" with "[$] [$] [//] [//] [] [$]").
+      { iPureIntro. list.
+        by apply prefix_app_r. }
+    + iIntros "(% & -> & ? & ?)". do 2 wp_load.
+      remember (_k, _v) as x.
+      assert (A: f _k _v = let (_k, _v) := x in f _k _v).
+      { by subst. } rewrite A.
+      rewrite reverse_cons.
+      wp_apply ("Hstep" with "[$] [K V] [] [//] []");
+        subst x; first iSteps; auto.
+      { iPureIntro. apply prefix_nil. }
+      destruct destructive; first iSteps.
+      iSteps.
 Qed.
 
 Definition complete_key (k : K) (xs : hmap) (history : list (K * V)) :=
-  map snd (filter_key k history) = reverse (xs !!! k).
+  fmap snd (filter_key k history) = reverse (xs !!! k).
 
 Definition complete xs h := ∀ k, complete_key k xs h.
 
 Definition permitted (xs : hmap) history :=
-    ∀ k, map snd (filter_key k history) `prefix_of` (reverse (xs !!! k)).
+    ∀ k, fmap snd (filter_key k history) `prefix_of` (reverse (xs !!! k)).
+
+Definition ITER_MAP_REV m elements destructive body loop :=
+  HITER_WP [] elements Pair
+    (permitted m)
+    (complete m)
+    destructive
+    body
+    loop.
 
 Definition inv_array_reached n m :=
   λ h (i : Z),
@@ -894,7 +1001,7 @@ Definition inv_array_unreached n (m : hmap) :=
     (forall k v,
         indexZ k n >= i → (k, v) ∉ h).
 
-Definition inv_array inv arr (l : list val) tbl m (_ : Z) i : iProp :=
+Definition inv_array (destructive : bool) inv arr (l : list val) tbl m (_ : Z) i : iProp :=
   ∃ h, inv h ∗
          array_model arr (DfracOwn 1) l ∗
          Tbl (drop i l) (drop i tbl) ∗
@@ -904,16 +1011,6 @@ Definition inv_array inv arr (l : list val) tbl m (_ : Z) i : iProp :=
 Definition inv_bucket m h inv b : iProp :=
   ∀ h', ⌜ h' = h ++ b ⌝ -∗
     inv h' ∗ ⌜ permitted m h' ⌝.
-
-Lemma reverse_map :
-  forall {A B} (l : list A) (f : A -> B),
-    reverse (map f l) = map f (reverse l).
-Proof.
-  intros.
-  induction l as [|h t Ih]. auto.
-  simpl. do 2 rewrite reverse_cons.
-  rewrite map_app. by rewrite Ih.
-Qed.
 
 Lemma prefix_map :
   forall A B (l1 : list A) (l2 : list A) (f : A -> B),
@@ -966,13 +1063,13 @@ Proof.
   assert (A2 : indexZ k n = i).
   { apply Hgarbage with v; auto. }
   destruct (decide (indexZ k' n = i)) as [E | E].
-  { rewrite filter_app. rewrite map_app.
+  { rewrite filter_app. rewrite fmap_app.
     rewrite filter_app.
     rewrite Hfilterk'; try lia.
     list. rewrite <- filter_app.
     unfold valid_buckets in *.
     erewrite Hvalid; auto.
-    rewrite reverse_map.
+    rewrite- fmap_reverse.
     rewrite <- filter_reverse.
     apply prefix_map.
     apply prefix_filter.
@@ -1018,7 +1115,7 @@ Proof.
   destruct (decide (i' = j)); subst.
   { rewrite filter_key_nin; auto with lia.
     simpl. rewrite filter_reverse.
-    rewrite <- reverse_map. f_equal.
+    rewrite fmap_reverse. f_equal.
     erewrite Hvalid; auto. }
   { erewrite filter_key_nin with (b:=reverse _).
     - list. apply Hcomplete. lia.
@@ -1028,12 +1125,6 @@ Qed.
 
 Hint Resolve not_elem_of_nil : rlist.
 Ltac rlist := auto with rlist.
-
-
-Ltac intro_iter :=
-  unfold ITER;
-  iIntros "%inv #f_spec !> %ϕ
-           (Hinv & %Hpermitted & S) Hϕ".
 
 Hint Rewrite
   @list_lookup_alt : clist.
@@ -1050,24 +1141,22 @@ Ltac pack :=
   end.
 
 Lemma iter_aux_spec (arr f : val) (m : hmap) :
-  ITER (permitted m)
-    (complete m)
-    (λ (_e : val * val) e,
-      ∃ k v, let (_k, _v) := _e in
-             ⌜ e = (k, v) ⌝ ∗ K' _k k ∗ V' _v v)%I
+  ITER_MAP_REV m
     (HashtblArray arr m)
-    (hashtbl٠iter_aux arr f)
-    (λ x, let (k, v) := x in f k v).
+    true
+    (λ x, let (k, v) := x in f k v)
+    (hashtbl٠iter_aux arr f).
 Proof.
-  intro_iter.
+  intro_iter. iIntros "Hinv Helts %ϕ Hϕ".
   wp_rec. wp_pures.
-  destructHashtblArray "S".
+  destructHashtblArray "Helts".
   wp_apply+ (array٠size𑁒spec with "Harray") as "Harray".
   iPoseProof (Tbl_len vs tbl with "Htbl") as "[Htbl %]".
-  wp_apply+ (for𑁒spec (inv_array inv arr vs tbl m) 0 (len vs) with "[Hinv Harray Htbl]"). 1: lia. iSplit.
+  wp_apply+ (for𑁒spec (inv_array true inv arr vs tbl m) 0 (len vs) with "[Hinv Harray Htbl]"). 1: lia. iSplit.
   (* The invariant holds at the start of iteration *)
-  + iFrame. iPureIntro. split; auto; intros ?**; rlist.
-    pose (hash_nonneg k). lia.
+  + iStep 4. iSplit; iPureIntro.
+    { intros ?**; rlist. pose (hash_nonneg k). lia. }
+    { intros ?**. apply not_elem_of_nil. }
   + iIntros "!> % % % %".
     iIntros "(%h & Hinv & Harray & Htbl & (% & %Hunreached))".
     wp_pures. wp_apply+ (array٠get𑁒spec with "[Harray]").
@@ -1081,87 +1170,67 @@ Proof.
          [Harray], the ownership of the array. *)
     (* We apply [bucket_iter_right_spec] with the model of the bucket
        we are iterating over and the proper invariant. *)
-    iDestruct (Tbl_remove i (Z.to_nat i) vs tbl with "[//] [] [] [Htbl]") as "[B Htbl]".
+    assert (Hi:i = ⁺δ). { lia. }
+    iDestruct (Tbl_remove  i (Z.to_nat i) vs tbl with "[//] [] [] [Htbl]") as "[Htbl ?]".
     { iPureIntro. lia. }
     { iPureIntro. lia. }
-    { assert (Hi:i = ⁺δ). lia. by rewrite Hi. }
-    iApply (bucket_iter_right_spec _
-              (tbl !!! i) _
+    { by rewrite Hi. }
+    wp_apply (bucket_iter_right_spec true (vs !!! i)
+              (tbl !!! i) f
               (inv_bucket m h inv)
-             with "[] [Hinv B] [Harray Htbl]").
+             with "[] [Hinv] [$]") as "(% & -> & ? & _)"; try done.
     (* The correctness of the triple *)
-    { iIntros "**!>%ϕ'".
-      destruct _x.
-      iIntros "[(% & % & -> & K & V)
-                (Hinv & -> & %)] Hϕ".
-      iDestruct ("Hinv" $! (h ++ h1) with "[%//]")
-        as "[Hinv %]".
-      iSpecialize ("f_spec" $! (v, v0)).
-      wp_apply ("f_spec" with "[Hinv $K $V]").
-      + iFrame. repeat iSplit; eauto.
-        iPureIntro. list.
+    { iIntros "!> %b % Hinv % %x ?% <- %% ?".
+      iDestruct ("Hinv" with "[%//]")
+        as "[Hinv %]". destruct x.
+      wp_apply ("Hstep" with "[$] [$] [] [//]"); list.
+      + iPureIntro. apply prefix_nil.
+      + iPureIntro.
+        eapply permitted_add_next; eauto; first lia.
+        intros. apply filter_key_nin. intros.
+        apply Hunreached. rewrite H3. subst.
+        by length.
+      + iIntros. iStep. unfold inv_bucket.
+        iSplit; auto. iSteps.
+        iPureIntro.
         eapply permitted_add_next; eauto.
         { lia. }
         intros. apply filter_key_nin.
         intros. apply Hunreached.
-        rewrite H3. subst. lia.
-      + list. iIntros "?".
-        iApply "Hϕ". unfold inv_bucket. iIntros.
-        subst h'.
-        repeat iSplit; iFrame.
-        iPureIntro.
-        eapply permitted_add_next; eauto. 1: lia.
-        intros. apply filter_key_nin. intros.
-        apply Hunreached. rewrite H3. subst.
-        by length. }
+        rewrite H3. subst. lia. }
     (* The precondition of [bucket_iter_right] *)
-    { unfold inv_bucket.
-      - list. iFrame. iSplit.
-        2: { iPureIntro. apply prefix_nil. }
-        iIntros. subst h'.
-        iFrame. iPureIntro.
-        eapply permitted_start_next; eauto. }
+    { iSteps. list. iSteps.
+      iPureIntro. eapply permitted_start_next; eauto. }
     (* The invariant is maintained while iterating over each bucket. *)
-    { iIntros "!> (%h' & H1 & %)".
-      iSplit. 1: auto.
-      iDestruct ("H1" with "[//]") as "[H1 %]".
-      iFrame. iNext.
-      assert (Hi : i + 1 = ⁺(S δ)). lia.
-      rewrite Hi.
-      iFrame. iSplit; iPureIntro.
-      - subst h'. rewrite H3.
+    { assert (Hi' : i + 1 = ⁺(S δ)); first lia.
+      rewrite Hi'. iStep 5; iPureIntro; split.
+      - rewrite H3.
         eapply inv_array_reached_preserve;
           eauto with f_equal; try lia; subst; auto; by rewrite <- H3.
       - intros ?**. rewrite not_elem_of_app. split.
         + apply Hunreached. lia.
-        + subst h'.
-          rewrite elem_of_reverse.
+        + rewrite elem_of_reverse.
           intros Hnin. subst.
           apply H1 in Hnin; try lia.
           length in *. rewrite <- H3 in Hnin. lia. }
   (* The post condition holds after iteration is complete. *)
-  + iIntros "(%h & ? & ? & ? & %)". iApply "Hϕ".
-    iFrame. repeat iSplit; iPureIntro; auto.
-    intro. apply H4. lia.
+  + iIntros "(%h & ? & ? & ? & %)". iStep.
+    iFrame. iPureIntro. intro. apply H4. lia.
 Qed.
 
-Lemma iter_rev_spec h (f : val) m :
-  ITER (permitted m)
-    (complete m)
-    (λ (_e : val * val) e,
-      ∃ k v, let (_k, _v) := _e in
-             ⌜ e = (k, v) ⌝ ∗ K' _k k ∗ V' _v v)%I
+Lemma iter_rev_spec_destructive h (f : val) m :
+  ITER_MAP_REV m
     (Hashtbl h m)
-    (hashtbl٠iter_rev h f)
-    (λ x, let (k, v) := x in f k v).
+    true
+    (λ x, let (k, v) := x in f k v)
+    (hashtbl٠iter_rev h f).
 Proof.
-  unfold ITER.
-  iIntros "%inv #f_spec !> %ϕ
-           (Hinv & %Hpermitted &
-           %lh & %arr & %card & %H1 & ? & S & ? & ?) Hϕ".
+  unfold ITER_MAP_REV. unfold_iter.
+  iIntros "%inv #Hstep !>".
+  iIntros "Hinv (%lh & %arr & %card & %H1 & ? & S & ? & ?) **".
   subst h. wp_rec.
   wp_load.
-  wp_apply+ (iter_aux_spec with "[] [Hinv S]"); try (by iFrame).
+  wp_apply+ (iter_aux_spec with "[] [Hinv] [S]"); done.
 Qed.
 
 (* Invariant for [resize] *)
@@ -1239,22 +1308,24 @@ Proof.
   { iPureIntro. lia. }
   iIntros "%new_arr Hnew". wp_pures.
   wp_load.
-  wp_apply+ (iter_aux_spec _ _ m (resize_inv new_arr) with "[] [$Harray $Hnew $Htbl] [H2 H3 Hϕ]").
-  - assert (n = len vs). { lia. }
-    clear dependent tbl ϕ x.
-    iIntros "%_x %x %h1 %h2 !> %ϕ".
-    destruct _x, x.
-    iIntros "((% & % & %Hkv & K & V) &
-               (% & S & %) & -> & %) Hϕ".
+  assert (Hlen: n = len vs). { lia. }
+  remember (fun: "k" "v" => hashtbl٠add' new_arr "k" "v")%V as f.
+  wp_apply (iter_aux_spec _ f m (resize_inv new_arr) with
+               "[] [$Hnew] [Harray $Htbl]");
+    try done.
+  - iIntros "!> %% (% & ? & %) %_e %e".
+    subst f.
+    destruct _e, e.
+    iIntros "(% & % & %Helt & ? & ?) % <- % % ?".
+    injection Helt as ??. subst.
     wp_pures.
-    wp_apply (add'_spec with "[$]").
-    iIntros. iApply "Hϕ".
-    iFrame. auto.
+    wp_apply+ (add'_spec with "[$]").
+    iIntros. iStep.
+    iFrame.
     iPureIntro. intros. eapply resize_inv_step; subst; eauto.
-    by injection Hkv as <- <-.
-  - iSplitL; iPack; try iFrame.
+  - iPack; try iFrame.
     1: by iApply replicate_model.
-    10: eauto. (* Try to find a way around this. *)
+    4: eauto. (* Try to find a way around this. *)
     all: eauto.
     + length. lia.
     + intros ????. do 2 list in *. intro Helem.
@@ -1263,9 +1334,11 @@ Proof.
       by subst.
     + intros. filter.
       by rewrite lookup_total_empty.
-    + intro. filter. apply prefix_nil.
-  - iIntros "!> (% & (%m' & ? & %) & %Hcomplete)".
-    wp_store. iStep.
+  - subst n. iSteps.
+    { by rewrite- Hlen. }
+    iPureIntro. erewrite <- H4; eauto. by rewrite Hlen.
+  - iIntros "(% & (%Hcomplete & (%m' & ? & %) & _))".
+    iStep 3. wp_store. iStep. iModIntro.
     assert (A : ∀ k, m !!! k = m' !!! k).
     { intro k. apply reverse_injective.
       by rewrite <- Hcomplete. }
@@ -1479,28 +1552,6 @@ Qed.
 Global Instance hashtbl٠_iter_rev٠٠inst : hashtbl٠_iter_rev٠٠sig :=
   { hashtbl٠_iter_rev := hashtbl٠iter_rev }.
 
-Inductive borrow (A : Type) : Type :=
- | Borrowed : val -> borrow A
- | Owned : val -> A -> borrow A.
-
-Global Instance Borrow_inh A : Inhabited (borrow A) :=
-  populate (Borrowed A ()).
-
-Definition Borrow {V} (R : val -> V -> iProp) _v v :=
-  match v with
-  |Borrowed _ v => Primitives.Val _v v
-  |Owned _ _v' m => (⌜ _v' = _v ⌝ ∗ R _v m)%I
-  end.
-
-Definition value {V} (v : borrow V) :=
-  match v with
-  |Borrowed _ v => v
-  |Owned _ v _ => v
-  end.
-
-Definition available {V} (v : borrow V) :=
-  match v with Borrowed _ _ => False | Owned _ _ _ => False end.
-
 Context {K V : Type}.
 Context `{IhK: Inhabited K, IhV: Inhabited V}.
 Variable K' : val -> K -> iProp.
@@ -1515,7 +1566,7 @@ Definition BorrowHashtbl (h : val) (m : bmap) : iProp :=
   ∃ m', Hashtbl K' Primitives.Val h m' ∗
           ⌜ ∀ k, m' !!! k = fmap value (m !!! k)⌝ ∗
           [∗ map] b ∈ m,
-          Borrow_list b.
+         Borrow_list b.
 
 Global Instance Val_persistent :
   Persistent (∀ _v v, Primitives.Val _v v).
@@ -1575,7 +1626,7 @@ Notation cardinality := hashtbl٠cardinality.
 Lemma add_borrowable _h h _k k _v v :
   {{{ BorrowHashtbl _h h ∗ K' _k k ∗ V' _v v }}}
     hashtbl٠_add _h _k _v
-    {{{ RET (); BorrowHashtbl _h (<[k:=Owned V _v v :: h !!! k]>h) }}}.
+    {{{ RET (); BorrowHashtbl _h (<[k:=Owned _v v :: h !!! k]>h) }}}.
 Proof.
   iIntros "%ϕ ((% & H & % & B) & #K & V) ?".
   wp_apply (hashtbl٠_add_spec (K:=K) (V:=val) with "[H]").
@@ -1602,9 +1653,9 @@ Proof.
 Qed.
 
 Lemma split_borrow_list l (i : nat) _v v :
-  ⌜ l !! i = Some (Owned _ _v v) ⌝ -∗
+  ⌜ l !! i = Some (Owned _v v) ⌝ -∗
   Borrow_list l -∗
-  Borrow_list (<[i:=Borrowed _ _v]>l) ∗ V' _v v.
+  Borrow_list (<[i:=Borrowed _v]>l) ∗ V' _v v.
 Proof.
   iInduction l as [|b l Ih] forall (i); iIntros "%Hi Hb".
   - by rewrite list.lookup_nil in Hi.
@@ -1620,8 +1671,8 @@ Qed.
 Lemma logical_borrow _h h _v v k b (i : nat) :
   BorrowHashtbl _h h -∗
   ⌜ b = (h !!! k) ⌝ -∗
-  ⌜ b !! i = Some (Owned _ _v v) ⌝ -∗
-  BorrowHashtbl _h (<[k:=(<[i:=Borrowed _ _v]>b)]>h) ∗ V' _v v.
+  ⌜ b !! i = Some (Owned _v v) ⌝ -∗
+  BorrowHashtbl _h (<[k:=(<[i:=Borrowed _v]>b)]>h) ∗ V' _v v.
 Proof.
   iIntros "(% & ? & % & Hb) % %". iFrame.
   assert (Hid: <[k:=b]> (delete k h) = h).
@@ -1636,8 +1687,8 @@ Proof.
   iDestruct "Hb" as "[Hl Hb]".
   iDestruct (split_borrow_list b i with "[//] [$]") as "[Hl?]".
   iFrame. iSplit.
-  { iPureIntro. intro k'.
-    rewrite fin_maps.lookup_total_insert. case_decide; auto.
+ { iPureIntro. intro k'.
+   rewrite fin_maps.lookup_total_insert. case_decide; auto.
     subst k'. rewrite list_fmap_insert. simpl.
     rewrite list.list_insert_id.
     rewrite list.list_lookup_fmap.
@@ -1650,10 +1701,10 @@ Qed.
 
 Lemma logical_return _h h _v v k b (i : nat) :
   b = (h !!! k) →
-  b !! i = Some (Borrowed _ _v) →
+  b !! i = Some (Borrowed _v) →
   BorrowHashtbl _h h -∗
   V' _v v -∗
-  BorrowHashtbl _h (<[k:=(<[i:=Owned _ _v v]>b)]>h).
+  BorrowHashtbl _h (<[k:=(<[i:=Owned _v v]>b)]>h).
 Proof.
   iIntros "%Hb %Helt (% & ? & % & Hb) Hv".
   assert (Hid: <[k:=b]> (delete k h) = h).
@@ -1683,25 +1734,86 @@ Proof.
 Qed.
 
 Definition model v : V := match v with
-  |Owned _ _ m => m
-  |Borrowed _ _ => inhabitant
+  |Owned _ m => m
+  |Borrowed _ => inhabitant
 end.
 
-(* Lemma all_available (h : val) (m : bmap) (m' : gmap K (list V)) : *)
-(*   ⌜ (∀ k, Forall available (m !!! k)) ⌝ -∗ *)
-(*   ⌜ m' = (fmap (FMap:=list_fmap) model) <$> m ⌝ -∗ *)
-(*   BorrowHashtbl h m -∗ *)
-(*   Hashtbl K' V' h m'. *)
-(* Proof. *)
-(*   iIntros "%Hav %Hfmap (%m'' & H & %Helts & ?)". *)
-(*   destructHashtbl "H". *)
-(*   iInduction m as [|k v Ih1 Ih2 Ih3] using map_first_key_ind. *)
-(*   - rewrite fmap_empty in Hfmap. subst m'. *)
-(*     setoid_rewrite lookup_total_empty in Helts. *)
-(*     assert (tbl = replicate n []). *)
-(*     admit. subst tbl. *)
-(*     iFrame. repeat (repeat iSplit; eauto). *)
+Notation models b :=
+  ((λ x : K * borrow V,
+      let (_, v) := x in model v) <$> b).
 
+Notation values b :=
+  ((λ x : K * borrow V,
+       let (_, v) := x in value v) <$> b).
+
+Definition Bucket_invariant (h : list (K * V)) : iProp :=
+  True.
+
+Lemma Borrow_bucket_to_plain (_b : val) (b : list (K * V)) :
+  Bucket K' V' _b b -∗
+  ∃ shallow_b borrow_b,
+    Bucket K' Primitives.Val _b shallow_b ∗
+      Borrow_list (snd <$> borrow_b) ∗
+      ⌜ values borrow_b = snd <$> shallow_b ⌝ ∗
+      ⌜ models borrow_b = snd <$> b ⌝ ∗
+      ⌜ fst <$> shallow_b = fst <$> b ⌝.
+Proof.
+  iIntros "?".
+  iDestruct
+    (bucket_iter_rev_logical K' V' _b b Bucket_invariant) as "Hloop".
+  try (iEval (setoid_rewrite bi.sep_emp) in "Hloop").
+
+Qed.
+
+
+Notation filter_key k l :=
+  (base.filter (fun (x: K * _) => let (k', _) := x in k' = k) l).
+
+Lemma lookup_total_list_map {A B B'} (m : gmap A (list B)) (f : B -> B') :
+  ∀ k, (fmap (FMap:=list_fmap) f <$> m) !!! k = f <$> m !!! k.
+Proof.
+  intro.
+  rewrite lookup_total_fmap.
+  remember (m !! k) as l. destruct l; auto.
+  simpl. rewrite lookup_total_alt. by rewrite <- Heql.
+Qed.
+
+Notation fmap_tbl f tbl :=
+  ((fmap (FMap:=list_fmap) f) <$> tbl) (only parsing).
+
+Definition inv (h : list (K * val)) : iProp := False.
+
+Lemma Borrow_to_plain (h : val) (m : bmap) :
+  BorrowHashtbl h m -∗
+  ⌜ ∀ k, Forall available (m !!! k) ⌝ -∗
+  Hashtbl K' V' h
+    ((fmap (FMap:=list_fmap) model) <$> m).
+Proof.
+  iIntros "(% & ? & % & ?) %".
+
+Admitted.
+
+Definition fmap_bmap (m : bmap) :=
+  ((fmap (FMap:=list_fmap) model) <$> m).
+
+Lemma borrow_iter_spec _h m m' (_f : val) :
+  fmap_bmap m = m' →
+  (∀ k, Forall available (m !!! k)) →
+  ITER_MAP_REV
+    K' (Borrow V') m
+    (BorrowHashtbl _h m)
+    true
+    (λ x, let (k, v) := x in _f k v)
+    (hashtbl٠iter_rev _h _f).
+Proof.
+  iIntros "%%% #F". iIntros "!> %ϕ (Hinv & % & ?) ?".
+  iPoseProof (Borrow_to_plain with "[$] [//]") as "H".
+  wp_apply (iter_rev_spec K' V' _ _ m' inv with "[] [$Hinv H]").
+  - iIntros "%_x *!>* ((% & % & KV) & Hinv & -> & %) ?".
+    iApply ("F" with "[$KV $Hinv]"); auto.
+  - subst. auto.
+  - iSteps.
+Qed.
 
 End spec.
 End Proofs.
