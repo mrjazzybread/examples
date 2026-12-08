@@ -77,6 +77,10 @@ let inc_pop (h : ('k, 'v) tbl) =
   let pop = population h in
   let cap = Array.size h.buckets * 2 in
   if pop > cap then resize h
+(* inc_pop h
+   consumes h.arr @ Tbl ('K, 'V)
+   consumes h.size @ Int
+   produces h @ Hashtbl *)
 (* Cannot specify this function *)
 
 (*@ function ([_]) (m : ('k, 'v sequence) fin_map) (k : 'k) : 'v sequence =
